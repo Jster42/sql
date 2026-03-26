@@ -1,0 +1,197 @@
+-- MSSQL Database Population Script
+-- Creates a sample database with multiple tables containing ~1000 rows each
+
+USE master;
+GO
+
+-- Drop database if it exists
+IF EXISTS (SELECT name FROM sys.databases WHERE name = 'SampleDB')
+BEGIN
+    ALTER DATABASE SampleDB SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE SampleDB;
+END
+GO
+
+-- Create database
+CREATE DATABASE SampleDB;
+GO
+
+USE SampleDB;
+GO
+
+-- Create Customers table
+CREATE TABLE Customers (
+    CustomerID INT PRIMARY KEY IDENTITY(1,1),
+    FirstName NVARCHAR(50),
+    LastName NVARCHAR(50),
+    Email NVARCHAR(100),
+    Phone NVARCHAR(20),
+    Address NVARCHAR(200),
+    City NVARCHAR(50),
+    State NVARCHAR(50),
+    ZipCode NVARCHAR(10),
+    CreatedDate DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- Create Products table
+CREATE TABLE Products (
+    ProductID INT PRIMARY KEY IDENTITY(1,1),
+    ProductName NVARCHAR(100),
+    Description NVARCHAR(500),
+    Price DECIMAL(10,2),
+    Category NVARCHAR(50),
+    StockQuantity INT,
+    CreatedDate DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- Create Orders table
+CREATE TABLE Orders (
+    OrderID INT PRIMARY KEY IDENTITY(1,1),
+    CustomerID INT FOREIGN KEY REFERENCES Customers(CustomerID),
+    OrderDate DATETIME2 DEFAULT GETDATE(),
+    TotalAmount DECIMAL(10,2),
+    Status NVARCHAR(20) DEFAULT 'Pending',
+    ShippingAddress NVARCHAR(200)
+);
+GO
+
+-- Create OrderItems table
+CREATE TABLE OrderItems (
+    OrderItemID INT PRIMARY KEY IDENTITY(1,1),
+    OrderID INT FOREIGN KEY REFERENCES Orders(OrderID),
+    ProductID INT FOREIGN KEY REFERENCES Products(ProductID),
+    Quantity INT,
+    UnitPrice DECIMAL(10,2),
+    TotalPrice AS (Quantity * UnitPrice) PERSISTED
+);
+GO
+
+-- Populate Customers table with ~1000 rows
+DECLARE @i INT = 1;
+WHILE @i <= 1000
+BEGIN
+    INSERT INTO Customers (FirstName, LastName, Email, Phone, Address, City, State, ZipCode)
+    VALUES (
+        'FirstName' + CAST(@i AS NVARCHAR(10)),
+        'LastName' + CAST(@i AS NVARCHAR(10)),
+        'customer' + CAST(@i AS NVARCHAR(10)) + '@example.com',
+        '(555) 123-' + RIGHT('0000' + CAST(@i AS NVARCHAR(4)), 4),
+        CAST(@i AS NVARCHAR(10)) + ' Main St',
+        CASE (@i % 10)
+            WHEN 0 THEN 'New York'
+            WHEN 1 THEN 'Los Angeles'
+            WHEN 2 THEN 'Chicago'
+            WHEN 3 THEN 'Houston'
+            WHEN 4 THEN 'Phoenix'
+            WHEN 5 THEN 'Philadelphia'
+            WHEN 6 THEN 'San Antonio'
+            WHEN 7 THEN 'San Diego'
+            WHEN 8 THEN 'Dallas'
+            WHEN 9 THEN 'San Jose'
+        END,
+        CASE (@i % 5)
+            WHEN 0 THEN 'NY'
+            WHEN 1 THEN 'CA'
+            WHEN 2 THEN 'IL'
+            WHEN 3 THEN 'TX'
+            WHEN 4 THEN 'AZ'
+        END,
+        RIGHT('00000' + CAST(10000 + @i AS NVARCHAR(5)), 5)
+    );
+    SET @i = @i + 1;
+END
+GO
+
+-- Populate Products table with ~1000 rows
+DECLARE @j INT = 1;
+DECLARE @categories TABLE (CategoryName NVARCHAR(50));
+INSERT INTO @categories VALUES ('Electronics'), ('Clothing'), ('Books'), ('Home & Garden'), ('Sports'), ('Toys'), ('Beauty'), ('Automotive'), ('Health'), ('Food');
+
+WHILE @j <= 1000
+BEGIN
+    DECLARE @category NVARCHAR(50) = (SELECT TOP 1 CategoryName FROM @categories ORDER BY NEWID());
+    INSERT INTO Products (ProductName, Description, Price, Category, StockQuantity)
+    VALUES (
+        @category + ' Product ' + CAST(@j AS NVARCHAR(10)),
+        'This is a sample ' + LOWER(@category) + ' product with ID ' + CAST(@j AS NVARCHAR(10)),
+        ROUND(RAND() * 500 + 10, 2), -- Price between 10 and 510
+        @category,
+        CAST(RAND() * 1000 + 1 AS INT) -- Stock between 1 and 1000
+    );
+    SET @j = @j + 1;
+END
+GO
+
+-- Populate Orders table with ~1000 rows
+DECLARE @k INT = 1;
+WHILE @k <= 1000
+BEGIN
+    DECLARE @customerID INT = CAST(RAND() * 1000 + 1 AS INT);
+    DECLARE @orderDate DATETIME2 = DATEADD(DAY, -CAST(RAND() * 365 AS INT), GETDATE());
+    DECLARE @totalAmount DECIMAL(10,2) = ROUND(RAND() * 1000 + 50, 2);
+
+    INSERT INTO Orders (CustomerID, OrderDate, TotalAmount, Status, ShippingAddress)
+    VALUES (
+        @customerID,
+        @orderDate,
+        @totalAmount,
+        CASE (CAST(RAND() * 4 AS INT))
+            WHEN 0 THEN 'Pending'
+            WHEN 1 THEN 'Processing'
+            WHEN 2 THEN 'Shipped'
+            WHEN 3 THEN 'Delivered'
+        END,
+        CAST(@customerID AS NVARCHAR(10)) + ' Main St, City, State 12345'
+    );
+    SET @k = @k + 1;
+END
+GO
+
+-- Populate OrderItems table with ~2000 rows (average 2 items per order)
+DECLARE @l INT = 1;
+WHILE @l <= 2000
+BEGIN
+    DECLARE @orderID INT = CAST(RAND() * 1000 + 1 AS INT);
+    DECLARE @productID INT = CAST(RAND() * 1000 + 1 AS INT);
+    DECLARE @quantity INT = CAST(RAND() * 10 + 1 AS INT);
+    DECLARE @unitPrice DECIMAL(10,2) = (SELECT Price FROM Products WHERE ProductID = @productID);
+
+    INSERT INTO OrderItems (OrderID, ProductID, Quantity, UnitPrice)
+    VALUES (@orderID, @productID, @quantity, @unitPrice);
+
+    SET @l = @l + 1;
+END
+GO
+
+-- Update Orders table to recalculate TotalAmount based on OrderItems
+UPDATE Orders
+SET TotalAmount = (
+    SELECT SUM(TotalPrice)
+    FROM OrderItems
+    WHERE OrderItems.OrderID = Orders.OrderID
+);
+GO
+
+-- Create some indexes for better performance
+CREATE INDEX IX_Customers_Email ON Customers(Email);
+CREATE INDEX IX_Products_Category ON Products(Category);
+CREATE INDEX IX_Orders_CustomerID ON Orders(CustomerID);
+CREATE INDEX IX_Orders_OrderDate ON Orders(OrderDate);
+CREATE INDEX IX_OrderItems_OrderID ON OrderItems(OrderID);
+CREATE INDEX IX_OrderItems_ProductID ON OrderItems(ProductID);
+GO
+
+-- Display row counts
+SELECT 'Customers' AS TableName, COUNT(*) AS RowCount FROM Customers
+UNION ALL
+SELECT 'Products', COUNT(*) FROM Products
+UNION ALL
+SELECT 'Orders', COUNT(*) FROM Orders
+UNION ALL
+SELECT 'OrderItems', COUNT(*) FROM OrderItems;
+GO
+
+PRINT 'Database SampleDB created and populated successfully!';
+GO
